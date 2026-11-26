@@ -417,33 +417,62 @@ struct ArrayBase {
     Slice<const T> slice(UZ start) const;
     Slice<const T> slice() const;
 
-    UZ find_index(const T& elem) const {
+    SZ find_index(const T& elem) const {
         auto* self = self_cast();
         UZ count = self->get_count();
         const T* items = self->get_items();
 
         for (UZ i = 0; i < count; i++) {
             if (items[i] == elem) {
-                return i;
+                return static_cast<SZ>(i);
             }
         }
 
-        return (UZ)-1;
+        return -1;
     }
 
     template <typename F>
-    UZ find_index(F pred) const {
+    SZ find_index(F pred) const {
         auto* self = self_cast();
         UZ count = self->get_count();
         const T* items = self->get_items();
 
         for (UZ i = 0; i < count; i++) {
             if (pred(items[i])) {
+                return static_cast<SZ>(i);
+            }
+        }
+
+        return -1;
+    }
+
+    SZ find_index_r(const T& elem) const {
+        auto* self = self_cast();
+        UZ count = self->get_count();
+        const T* items = self->get_items();
+
+        for (SZ i = static_cast<SZ>(count) - 1; i > 0; i--) {
+            if (items[i] == elem) {
                 return i;
             }
         }
 
-        return (UZ)-1;
+        return -1;
+    }
+
+    template <typename F>
+    SZ find_index_r(F pred) const {
+        auto* self = self_cast();
+        UZ count = self->get_count();
+        const T* items = self->get_items();
+
+        for (SZ i = static_cast<SZ>(count) - 1; i > 0; i--) {
+            if (pred(items[i])) {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     inline T& operator [](UZ idx) {
