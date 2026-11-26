@@ -1734,24 +1734,52 @@ struct File {
     const char* path;
 };
 
+static inline bool is_path_separator(U8 c) {
+#if OK_WINDOWS
+    return c == '\\' || c == '/';
+#elif OK_UNIX
+    return c == '/';
+#else
+    OK_UNUSED(c);
+    OK_TODO();
+#endif // Platform check.
+}
+
 struct DirEntry {
     String name;
     bool is_dir;
 };
 
 Optional<File::IOError> read_directory(
-    Allocator *allocator,
+    Allocator* allocator,
     StringView path,
-    Slice<DirEntry> *entries,
+    Slice<DirEntry>* entries,
     bool recursive = false
 );
 
 Optional<File::IOError> read_directory(
-    Allocator *allocator,
-    const char *path,
-    Slice<DirEntry> *entries,
+    Allocator* allocator,
+    const char* path,
+    Slice<DirEntry>* entries,
     bool recursive = false
 );
+
+Optional<File::IOError> create_directory(StringView path, bool recursive = false);
+static inline Optional<File::IOError> create_directory(const char* path, bool recursive = false) {
+    return create_directory(StringView{path}, recursive);
+}
+
+Optional<StringView> base_name_of(StringView path);
+
+static inline Optional<StringView> base_name_of(const char* path) {
+    return base_name_of(StringView{path});
+}
+
+Optional<StringView> file_name_of(StringView path);
+
+static inline Optional<StringView> file_name_of(const char* path) {
+    return file_name_of(StringView{path});
+}
 
 // Procedures.
 // NOTE(oleh): These should accept format strings like `std::print`.
@@ -2121,8 +2149,7 @@ Optional<File::OpenError> File::open(File* out, const char* path, OpenFlags flag
                                      template_file);
 
     if (file_handle == INVALID_HANDLE_VALUE) {
-        DWORD file_open_error = GetLastError();
-        return file_open_error;
+        return GetLastError();
     }
 
     out->handle = file_handle;
@@ -2347,9 +2374,7 @@ Optional<File::WriteError> File::write(const U8* data, UZ count, UZ *n_written) 
     S64 ret = ::write(fd, (const void*)data, count);
 
     if (ret != -1) {
-        if (n_written != nullptr) {
-            *n_written = (UZ) ret;
-        }
+        if (n_written != nullptr) *n_written = static_cast<UZ>(ret);
 
         return {};
     }
@@ -2361,11 +2386,8 @@ Optional<File::WriteError> File::write(const U8* data, UZ count, UZ *n_written) 
     default:     OK_PANIC_FMT("Unhandled error %s", strerror(errno));
     }
 #elif OK_WINDOWS
-    // We first seek to the start of the file, and then set that as the end of file,
-    // so when the write proceeds, it will flush the buffer to disk and set a the new
-    // end of file to the length of the supplied buffer, overriding the file contents
-    // fully.
-    seek_start();
+    // NOTE(oleh): Do this so that the write will proceed at the current file pointer instead of
+    // data being appended at the end. This follow the semantics of the POSIX implementation.
     SetEndOfFile(handle);
 
     DWORD dw_n_written = 0;
@@ -2377,7 +2399,7 @@ Optional<File::WriteError> File::write(const U8* data, UZ count, UZ *n_written) 
 
     if (!ok) return GetLastError();
 
-    *n_written = static_cast<UZ>(dw_n_written);
+    if (n_written != nullptr) *n_written = static_cast<UZ>(dw_n_written);
     return {};
 #else
     OK_TODO();
@@ -2520,6 +2542,73 @@ Optional<File::IOError> read_directory(
 ) {
     return read_directory(allocator, StringView{path}, out_entries, recursive);
 }
+
+Optional<File::IOError> _create_directory_impl(StringView path) {
+#if OK_WINDOWS
+    auto path_cstr = path.to_string(temp_allocator()).cstr();
+
+    bool ok = CreateDirectoryA(path_cstr, nullptr);
+    auto err = GetLastError();
+    if (!ok && err != ERROR_ALREADY_EXISTS) {
+        return err;
+    }
+
+    return {};
+#else
+    OK_UNUSED(path);
+    OK_TODO();
+#endif // OK_WINDOWS
+}
+
+Optional<File::IOError> create_directory(StringView path, bool recursive) {
+#if OK_WINDOWS
+    UZ start = 0;
+
+    if (!recursive) {
+        goto finish;
+    }
+
+    if (path.starts_with(".\\") || path.starts_with("./")) {
+        start += 2;
+    }
+
+    for (UZ c_idx = start; c_idx < path.count; ++c_idx) {
+        U8 c = path[c_idx];
+        if ((c_idx != path.count - 1) && is_path_separator(c)) {
+            auto subdir = path.view(0, c_idx);
+            if (auto err = _create_directory_impl(subdir)) {
+                return err;
+            }
+        }
+    }
+
+finish:
+    return _create_directory_impl(path);
+#else
+    OK_UNUSED(path);
+    OK_UNUSED(recursive);
+    OK_TODO();
+#endif // OK_WINDOWS
+}
+
+Optional<StringView> base_name_of(StringView path) {
+    SZ sep_idx = path.find_index_r(is_path_separator);
+    if (sep_idx == -1) {
+        return {};
+    }
+
+    return path.view(0, sep_idx);
+}
+
+Optional<StringView> file_name_of(StringView path) {
+    if (path.count == 0 || is_path_separator(path[path.count - 1])) {
+        return {};
+    }
+
+    SZ sep_idx = path.find_index_r(is_path_separator);
+    return path.view(sep_idx + 1);
+}
+
 // SUBPROCESS API IMPLEMENTATION
 Optional<Command::ExecError> Command::exec() {
 #if OK_UNIX
@@ -2746,6 +2835,7 @@ String to_string(Allocator* allocator, S64 input_value) {
     return s;
 }
 
+// FIXME(oleh): Check for overflow, make sure this always works.
 bool parse_int64(StringView source, S64* out) {
     if (source.count == 0) return false;
 
