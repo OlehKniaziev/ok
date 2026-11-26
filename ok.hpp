@@ -733,6 +733,38 @@ struct StringBase : public ArrayBase<Self, Char> {
         return true;
     }
 
+    void trim_left(U8 c) {
+        auto *self = this->self_cast();
+        auto &count = self->get_count_ref();
+        auto &items = self->get_items_ref();
+
+        while (count > 0 && items[0] == c) {
+            ++items;
+            --count;
+        }
+    }
+
+    void trim_right(U8 c) {
+        auto *self = this->self_cast();
+        auto &count = self->get_count_ref();
+        auto &items = self->get_items_ref();
+        auto terminated = self->has_null_terminator();
+
+        UZ string_end_offset = 1;
+        if (terminated) {
+            string_end_offset = 2;
+        }
+
+        while (count > 0 && items[count - string_end_offset] == c) {
+            count--;
+        }
+    }
+
+    void trim(U8 c) {
+        trim_left(c);
+        trim_right(c);
+    }
+
     template <typename Other, typename OtherChar>
     inline constexpr auto operator <=>(const StringBase<Other, OtherChar>& other) const {
         const Self *self = this->self_cast();
@@ -787,9 +819,27 @@ struct StringView : public StringBase<StringView, const char> {
         return count;
     }
 
-    inline const char* get_items() const {
+    inline UZ& get_count_ref() {
+        return count;
+    }
+
+    inline const UZ& get_count_ref() const {
+        return count;
+    }
+
+    inline const char *get_items() const {
         return data;
     }
+
+    inline const char* const& get_items_ref() const {
+        return data;
+    }
+
+    inline const char*& get_items_ref() {
+        return data;
+    }
+
+    bool has_null_terminator() const { return false; }
 
     const char* data;
     UZ count;
@@ -874,9 +924,26 @@ struct String : public StringBase<String, char> {
         return data.count - 1;
     }
 
-    inline char* get_items() const {
+    // TODO(oleh): This is very stupid and should be refactored.
+    inline UZ& get_count_ref() {
+        OK_ASSERT(data.count != 0);
+        return data.count;
+    }
+
+    inline const UZ& get_count_ref() const {
+        OK_ASSERT(data.count != 0);
+        return data.count;
+    }
+
+    inline char*& get_items() {
         return data.items;
     }
+
+    inline char* const& get_items() const {
+        return data.items;
+    }
+
+    bool has_null_terminator() const { return true; }
 
     void dealloc() {
         data.dealloc();
